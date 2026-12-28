@@ -1165,7 +1165,7 @@ def _find_link_occurrences(
         rel_path = pages[slug]["path"]
         path = root / rel_path
         text = path.read_text(encoding="utf-8")
-        for match in LINK_OCCURRENCE_RE.finditer(text):
+        for match in _wikilink_matches(text):
             link_target = normalize_slug(match.group(1))
             if link_target != wanted:
                 continue
@@ -1209,15 +1209,31 @@ def _build_patch_preview(
     return "".join(hunks)
 
 
+def _wikilink_matches(text: str) -> list[re.Match[str]]:
+    """Wikilink matches in ``text``, ignoring the code and comments that doctor ignores."""
+    _, body = split_frontmatter(text)
+    masked = text[: len(text) - len(body)] + _mask_markdown_nonlinks(body)
+    matches = []
+    for found in LINK_OCCURRENCE_RE.finditer(masked):
+        # Re-match the original so anchors and aliases keep any inline code.
+        original = LINK_OCCURRENCE_RE.match(text, found.start())
+        if original is not None:
+            matches.append(original)
+    return matches
+
+
 def _replace_wikilink_target(text: str, target: str, replacement_target: str) -> str:
     wanted = normalize_slug(target)
-
-    def replace(match: re.Match[str]) -> str:
+    parts: list[str] = []
+    cursor = 0
+    for match in _wikilink_matches(text):
         if normalize_slug(match.group(1)) != wanted:
-            return match.group(0)
-        return f"[[{replacement_target}{match.group(2)}]]"
-
-    return LINK_OCCURRENCE_RE.sub(replace, text)
+            continue
+        parts.append(text[cursor : match.start()])
+        parts.append(f"[[{replacement_target}{match.group(2)}]]")
+        cursor = match.end()
+    parts.append(text[cursor:])
+    return "".join(parts)
 
 
 def _suggest_missing_link_targets(

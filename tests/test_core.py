@@ -1403,3 +1403,36 @@ def test_split_frontmatter_leaves_nested_maps_empty():
 
     assert frontmatter["config"] == ""
     assert "nested" not in frontmatter
+
+
+def test_repair_plan_leaves_links_in_code_and_comments_alone(tmp_path: Path) -> None:
+    write(
+        tmp_path / "a.md",
+        "# A\n"
+        "Example: `[[wiki-c]]`\n"
+        "```\n[[wiki-c]]\n```\n"
+        "<!-- [[wiki-c]] -->\n"
+        "See [[wiki-c|the `cli`]].\n",
+    )
+    # Repair operations are only planned for targets missing on two or more pages.
+    write(tmp_path / "b.md", "# B\n[[wiki-c]]\n")
+    write(tmp_path / "tools" / "wikic.md", "---\naliases: [wiki-c-tool]\n---\n# Wikic\n")
+
+    payload = build_repair_plan(tmp_path, ignore_orphans=True, patch_preview=True)
+
+    operation = payload["operations"][0]
+    assert [(item["line"], item["raw"]) for item in operation["occurrences"]] == [
+        (7, "[[wiki-c|the `cli`]]"),
+        (2, "[[wiki-c]]"),
+    ]
+    changed = [
+        line
+        for line in operation["patch_preview"].splitlines()
+        if line.startswith(("-", "+")) and not line.startswith(("---", "+++"))
+    ]
+    assert changed == [
+        "-See [[wiki-c|the `cli`]].",
+        "+See [[tools/wikic|the `cli`]].",
+        "-[[wiki-c]]",
+        "+[[tools/wikic]]",
+    ]
